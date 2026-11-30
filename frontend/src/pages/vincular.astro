@@ -1,0 +1,461 @@
+---
+import MainLayout from '../layouts/MainLayout.astro';
+import { ApiError, serverApi, type UserMe } from '../lib/api';
+
+const api = serverApi(Astro.request);
+
+interface UserDetail extends UserMe {
+  name: string;
+  mfaEnabled?: boolean;
+}
+
+let user: UserDetail | null = null;
+try {
+  user = await api.get<UserDetail>('/auth/me');
+} catch {
+  return Astro.redirect('/login');
+}
+
+interface LinkRequestInfo {
+  channel: 'telegram';
+  displayName: string;
+  username: string | null;
+  requestedAt: string;
+  expiresAt: string;
+  status: string;
+}
+
+const rawCode = (Astro.url.searchParams.get('code') ?? '').trim().toUpperCase();
+let linkRequest: LinkRequestInfo | null = null;
+let initialError: string | null = null;
+
+function formatLinkError(err: unknown): string {
+  if (err instanceof ApiError) {
+    const code = (err.data as { code?: string } | undefined)?.code;
+    if (code === 'LINK_NOT_FOUND' || err.status === 404) {
+      return 'No se encontró ninguna solicitud de vinculación con ese código. Comprueba que esté bien escrito o genera uno nuevo con /vincular en Telegram.';
+    }
+    if (code === 'LINK_EXPIRED' || err.status === 410) {
+      return 'Este código de vinculación ha caducado (dura 10 minutos). Ejecuta /vincular de nuevo en Telegram para obtener otro.';
+    }
+    if (code === 'LINK_ALREADY_DECIDED' || err.status === 409) {
+      return 'Esta solicitud de vinculación ya fue aprobada o denegada anteriormente.';
+    }
+    return err.message;
+  }
+  return 'No se pudo consultar la solicitud de vinculación. Inténtalo de nuevo.';
+}
+
+if (rawCode) {
+  try {
+    linkRequest = await api.get<LinkRequestInfo>(`/channel-links/${encodeURIComponent(rawCode)}`);
+  } catch (err) {
+    initialError = formatLinkError(err);
+  }
+}
+
+const formatDateTime = (iso: string) =>
+  new Date(iso).toLocaleString('es-ES', {
+    timeZone: 'Europe/Madrid',
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+
+const formattedCode =
+  rawCode.length === 8 && !rawCode.includes('-')
+    ? `${rawCode.slice(0, 4)}-${rawCode.slice(4)}`
+    : rawCode;
+---
+
+<MainLayout title="Vincular Telegram">
+  <div class="mx-auto max-w-xl">
+    <div class="mb-6 flex items-center gap-3">
+      <div class="flex h-11 w-11 items-center justify-center rounded-xl bg-brand/10 text-brand">
+        <svg class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M13.19 8.688a4.5 4.5 0 011.242 7.244l-4.5 4.5a4.5 4.5 0 01-6.364-6.364l1.757-1.757m13.35-.622l1.757-1.757a4.5 4.5 0 00-6.364-6.364l-4.5 4.5a4.5 4.5 0 001.242 7.244" />
+        </svg>
+      </div>
+      <div>
+        <h1 class="text-2xl font-bold text-gray-900">Vincular cuenta de Telegram</h1>
+        <p class="text-sm text-gray-500">Autoriza al bot oficial de xChanger para acceder a tu cuenta.</p>
+      </div>
+    </div>
+
+    <div
+      id="error-banner"
+      role="alert"
+      aria-live="polite"
+      class:list={[
+        'mb-5 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700',
+        { hidden: !initialError },
+      ]}
+    >
+      {initialError}
+    </div>
+
+    <div
+      id="result-card"
+      class="hidden rounded-2xl border border-gray-200 bg-white p-8 text-center shadow-sm"
+    >
+      <div id="result-icon" class="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full"></div>
+      <h2 id="result-title" class="mb-2 text-lg font-bold text-gray-900"></h2>
+      <p id="result-message" class="mb-6 text-sm text-gray-600"></p>
+      <div class="flex flex-wrap justify-center gap-3">
+        <a href="/dashboard" class="btn-primary">Ir al panel</a>
+        <a href="/settings" class="btn-secondary">Ajustes de cuenta</a>
+      </div>
+    </div>
+
+    {linkRequest ? (
+      <section
+        id="approval-card"
+        data-code={rawCode}
+        data-mfa-enabled={user.mfaEnabled ? 'true' : 'false'}
+        class="space-y-6 rounded-2xl border border-gray-200 bg-white p-8 shadow-sm"
+      >
+        <div class="flex flex-wrap items-center justify-between gap-3 border-b border-gray-100 pb-4">
+          <div>
+            <p class="text-xs font-medium uppercase tracking-wide text-gray-500">Código de verificación</p>
+            <p class="mt-1 font-mono text-2xl font-bold tracking-wider text-gray-900">{formattedCode}</p>
+          </div>
+          <span class="badge-accepted">Telegram · Pendiente</span>
+        </div>
+
+        <dl class="space-y-3 text-sm">
+          <div class="flex items-start justify-between gap-4">
+            <dt class="text-gray-500">Cuenta de xChanger</dt>
+            <dd class="text-right font-medium text-gray-900">
+              {user.name}
+              <span class="block text-xs font-normal text-gray-500">{user.email}</span>
+            </dd>
+          </div>
+
+          <div class="flex items-start justify-between gap-4">
+            <dt class="text-gray-500">Usuario de Telegram</dt>
+            <dd class="text-right font-medium text-gray-900">
+              {linkRequest.displayName}
+              {linkRequest.username && (
+                <span class="block text-xs font-normal text-gray-500">@{linkRequest.username}</span>
+              )}
+            </dd>
+          </div>
+
+          <div class="flex items-center justify-between gap-4">
+            <dt class="text-gray-500">Solicitado el</dt>
+            <dd class="text-right text-gray-700">{formatDateTime(linkRequest.requestedAt)}</dd>
+          </div>
+
+          <div class="flex items-center justify-between gap-4">
+            <dt class="text-gray-500">Caduca el</dt>
+            <dd class="text-right text-gray-700">{formatDateTime(linkRequest.expiresAt)}</dd>
+          </div>
+        </dl>
+
+        <div class="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800">
+          Comprueba que el nombre de Telegram y el código coinciden con los que ves en el chat.
+          Nunca apruebes un código que te haya enviado otra persona.
+        </div>
+
+        <div class="flex flex-col-reverse gap-3 pt-1 sm:flex-row sm:justify-end">
+          <button
+            type="button"
+            id="deny-btn"
+            class="btn-secondary border-red-200 text-red-700 hover:bg-red-50"
+          >
+            Denegar
+          </button>
+          <button
+            type="button"
+            id="approve-btn"
+            class="btn-primary"
+          >
+            Aprobar vinculación
+          </button>
+        </div>
+      </section>
+    ) : (
+      <section class="rounded-2xl border border-gray-200 bg-white p-8 shadow-sm">
+        <h2 class="mb-1 text-lg font-semibold text-gray-900">Introduce tu código de vinculación</h2>
+        <p class="mb-5 text-sm text-gray-500">
+          Ejecuta <code class="rounded bg-gray-100 px-1.5 py-0.5 font-mono text-xs text-gray-800">/vincular</code> en
+          el bot de Telegram e introduce el código de 8 caracteres que te muestre.
+        </p>
+
+        <form method="GET" action="/vincular" class="space-y-4">
+          <div>
+            <label for="code" class="mb-1.5 block text-sm font-medium text-gray-700">
+              Código de usuario
+            </label>
+            <input
+              id="code"
+              name="code"
+              type="text"
+              required
+              minlength="8"
+              maxlength="12"
+              autocomplete="off"
+              placeholder="Ej: ABCD-2345"
+              value={rawCode}
+              class="input-field font-mono uppercase tracking-wider"
+            />
+          </div>
+
+          <div class="flex items-center justify-between gap-3 pt-1">
+            <a href="/dashboard" class="text-sm font-medium text-gray-500 hover:text-gray-700">
+              Volver al panel
+            </a>
+            <button type="submit" class="btn-primary">
+              Continuar
+            </button>
+          </div>
+        </form>
+      </section>
+    )}
+  </div>
+
+  <!-- Modal de reautenticación (EP-C-27) cuando la sesión tiene más de 15 min -->
+  <div
+    id="reauth-modal"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="reauth-title"
+    class="fixed inset-0 z-50 hidden items-center justify-center bg-black/50 p-4"
+  >
+    <div class="w-full max-w-md rounded-2xl bg-white p-8 shadow-xl">
+      <h2 id="reauth-title" class="mb-1 text-lg font-bold text-gray-900">Confirma tu identidad</h2>
+      <p class="mb-5 text-sm text-gray-500">
+        Por seguridad, necesitamos verificar que eres tú antes de completar la vinculación.
+      </p>
+
+      <div
+        id="reauth-error"
+        role="alert"
+        aria-live="polite"
+        class="mb-4 hidden rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
+      ></div>
+
+      <form id="reauth-form" novalidate class="space-y-4">
+        <div>
+          <label for="reauth-password" class="mb-1.5 block text-sm font-medium text-gray-700">
+            Contraseña
+          </label>
+          <input
+            id="reauth-password"
+            name="password"
+            type="password"
+            autocomplete="current-password"
+            required
+            class="input-field"
+          />
+        </div>
+
+        {user.mfaEnabled && (
+          <div>
+            <label for="reauth-mfa" class="mb-1.5 block text-sm font-medium text-gray-700">
+              Código de verificación (6 dígitos)
+            </label>
+            <input
+              id="reauth-mfa"
+              name="code"
+              type="text"
+              inputmode="numeric"
+              autocomplete="one-time-code"
+              maxlength="8"
+              placeholder="123456"
+              required
+              class="input-field font-mono tracking-widest"
+            />
+          </div>
+        )}
+
+        <div class="flex justify-end gap-3 pt-2">
+          <button type="button" id="reauth-cancel" class="btn-secondary">
+            Cancelar
+          </button>
+          <button type="submit" id="reauth-submit" class="btn-primary">
+            Confirmar y continuar
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+</MainLayout>
+
+<script>
+  import { api, ApiError } from '../lib/api';
+
+  const approvalCard = document.getElementById('approval-card') as HTMLElement | null;
+  const errorBanner = document.getElementById('error-banner') as HTMLDivElement | null;
+  const resultCard = document.getElementById('result-card') as HTMLDivElement | null;
+  const resultIcon = document.getElementById('result-icon') as HTMLDivElement | null;
+  const resultTitle = document.getElementById('result-title') as HTMLHeadingElement | null;
+  const resultMessage = document.getElementById('result-message') as HTMLParagraphElement | null;
+
+  const approveBtn = document.getElementById('approve-btn') as HTMLButtonElement | null;
+  const denyBtn = document.getElementById('deny-btn') as HTMLButtonElement | null;
+
+  const reauthModal = document.getElementById('reauth-modal') as HTMLDivElement | null;
+  const reauthForm = document.getElementById('reauth-form') as HTMLFormElement | null;
+  const reauthError = document.getElementById('reauth-error') as HTMLDivElement | null;
+  const reauthCancel = document.getElementById('reauth-cancel') as HTMLButtonElement | null;
+  const reauthSubmit = document.getElementById('reauth-submit') as HTMLButtonElement | null;
+  const reauthPassword = document.getElementById('reauth-password') as HTMLInputElement | null;
+  const reauthMfa = document.getElementById('reauth-mfa') as HTMLInputElement | null;
+
+  let pendingDecision: 'approve' | 'deny' | null = null;
+
+  function showError(msg: string) {
+    if (!errorBanner) return;
+    errorBanner.textContent = msg;
+    errorBanner.classList.remove('hidden');
+  }
+
+  function clearError() {
+    if (!errorBanner) return;
+    errorBanner.textContent = '';
+    errorBanner.classList.add('hidden');
+  }
+
+  function setActionButtonsDisabled(disabled: boolean) {
+    if (approveBtn) approveBtn.disabled = disabled;
+    if (denyBtn) denyBtn.disabled = disabled;
+  }
+
+  function openReauthModal() {
+    if (!reauthModal) return;
+    if (reauthError) {
+      reauthError.textContent = '';
+      reauthError.classList.add('hidden');
+    }
+    if (reauthPassword) reauthPassword.value = '';
+    if (reauthMfa) reauthMfa.value = '';
+    reauthModal.classList.remove('hidden');
+    reauthModal.classList.add('flex');
+    reauthPassword?.focus();
+  }
+
+  function closeReauthModal() {
+    if (!reauthModal) return;
+    reauthModal.classList.add('hidden');
+    reauthModal.classList.remove('flex');
+  }
+
+  function showResult(kind: 'APPROVED' | 'DENIED') {
+    approvalCard?.classList.add('hidden');
+    clearError();
+    if (!resultCard || !resultIcon || !resultTitle || !resultMessage) return;
+
+    if (kind === 'APPROVED') {
+      resultIcon.className = 'mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-green-100 text-green-600';
+      resultIcon.innerHTML =
+        '<svg class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M4.5 12.75l6 6 9-13.5" /></svg>';
+      resultTitle.textContent = '¡Telegram vinculado correctamente!';
+      resultMessage.textContent =
+        'Ya puedes volver al chat de Telegram. El bot confirmará tu sesión en unos segundos y podrás usar todos los comandos.';
+    } else {
+      resultIcon.className = 'mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-gray-100 text-gray-600';
+      resultIcon.innerHTML =
+        '<svg class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" /></svg>';
+      resultTitle.textContent = 'Solicitud denegada';
+      resultMessage.textContent =
+        'Has rechazado la solicitud de vinculación. No se ha concedido acceso a tu cuenta.';
+    }
+
+    resultCard.classList.remove('hidden');
+  }
+
+  function describeDecisionError(err: unknown): string {
+    if (err instanceof ApiError) {
+      const code = (err.data as { code?: string } | undefined)?.code;
+      if (code === 'CHANNEL_IDENTITY_TAKEN') {
+        return 'Esa cuenta de Telegram ya está vinculada a otro usuario de xChanger.';
+      }
+      if (code === 'LINK_EXPIRED' || err.status === 410) {
+        return 'La solicitud ha caducado. Ejecuta /vincular de nuevo en Telegram.';
+      }
+      if (code === 'LINK_ALREADY_DECIDED') {
+        return 'Esta solicitud ya fue aprobada o denegada anteriormente.';
+      }
+      return err.message;
+    }
+    return 'Ocurrió un error inesperado al procesar la solicitud.';
+  }
+
+  async function submitDecision(decision: 'approve' | 'deny') {
+    if (!approvalCard) return;
+    const code = approvalCard.dataset.code;
+    if (!code) return;
+
+    clearError();
+    setActionButtonsDisabled(true);
+
+    try {
+      const res = await api.post<{ status: 'APPROVED' | 'DENIED' }>(
+        `/channel-links/${encodeURIComponent(code)}/decision`,
+        { decision },
+      );
+      pendingDecision = null;
+      showResult(res.status);
+    } catch (err) {
+      const errCode = err instanceof ApiError ? (err.data as { code?: string } | undefined)?.code : undefined;
+      if (err instanceof ApiError && err.status === 401 && errCode === 'REAUTH_REQUIRED') {
+        pendingDecision = decision;
+        openReauthModal();
+      } else {
+        showError(describeDecisionError(err));
+      }
+    } finally {
+      setActionButtonsDisabled(false);
+    }
+  }
+
+  approveBtn?.addEventListener('click', () => submitDecision('approve'));
+  denyBtn?.addEventListener('click', () => submitDecision('deny'));
+  reauthCancel?.addEventListener('click', () => {
+    pendingDecision = null;
+    closeReauthModal();
+  });
+
+  reauthForm?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!reauthPassword || !reauthError || !reauthSubmit) return;
+
+    const password = reauthPassword.value;
+    const mfaCode = reauthMfa?.value.replace(/\s+/g, '') ?? '';
+    const requiresMfa = approvalCard?.dataset.mfaEnabled === 'true';
+
+    if (!password) {
+      reauthError.textContent = 'Introduce tu contraseña.';
+      reauthError.classList.remove('hidden');
+      return;
+    }
+    if (requiresMfa && !/^\d{6}$/.test(mfaCode)) {
+      reauthError.textContent = 'Introduce el código de 6 dígitos de tu aplicación autenticadora.';
+      reauthError.classList.remove('hidden');
+      return;
+    }
+
+    reauthError.classList.add('hidden');
+    reauthSubmit.disabled = true;
+
+    try {
+      await api.post('/auth/reauthenticate', {
+        password,
+        ...(requiresMfa ? { code: mfaCode } : {}),
+      });
+      closeReauthModal();
+      const decisionToRetry = pendingDecision;
+      if (decisionToRetry) {
+        await submitDecision(decisionToRetry);
+      }
+    } catch (err) {
+      reauthError.textContent = err instanceof ApiError ? err.message : 'No se pudo verificar tu identidad.';
+      reauthError.classList.remove('hidden');
+    } finally {
+      reauthSubmit.disabled = false;
+    }
+  });
+</script>
