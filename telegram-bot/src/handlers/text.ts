@@ -49,7 +49,9 @@ export const registerTextHandler = (bot: any, services: BackServices) => {
                     challenge.expiresIn
                 );
 
-                await ctx.reply(`Se ha enviado un código OTP de ${challenge.codeLength} dígitos a tu correo electrónico (${email}). Por favor, ingresa el código recibido (o escribe /cancelar para salir):`, 
+                await ctx.reply(
+                    `Si existe una cuenta asociada a **${email}**, se ha enviado un código OTP de ${challenge.codeLength} dígitos a tu correo.\n\n` +
+                    `Ingresa el código recibido (si aún no tienes cuenta, usa /registro, o escribe /cancelar para salir):`,
                     { parse_mode: 'Markdown' }
                 );
                 return;

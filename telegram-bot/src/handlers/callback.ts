@@ -1210,31 +1210,45 @@ export async function sendNotificationsView(
         core.getNotificationPreferences(externalUserId),
     ]);
 
-    let text = '**Notificaciones**\n\n';
+    const visibleItems = page.items.slice(0, 6);
+    const unreadCount = page.items.filter((n) => !n.isRead).length;
+
+    let text = `🔔 **Notificaciones**${unreadCount > 0 ? ` (${unreadCount} sin leer)` : ''}\n\n`;
     const rows: Array<Array<{ text: string; callback_data: string }>> = [];
 
-    if (page.items.length === 0) {
+    if (visibleItems.length === 0) {
         text += 'No tienes notificaciones.\n';
     } else {
-        for (const n of page.items.slice(0, 8)) {
-            const marca = n.isRead ? 'Leída' : 'No leída';
-            text += `• **[${marca}] ${n.asunto}**\n  ${n.contenido}\n`;
+        const markButtons: Array<{ text: string; callback_data: string }> = [];
+
+        for (let i = 0; i < visibleItems.length; i++) {
+            const n = visibleItems[i];
+            const num = i + 1;
+            const icon = n.isRead ? '✅' : '🔵';
+            const cleanBody = n.contenido.replace(/\s*\n+\s*/g, ' · ').trim();
+            const shortBody = cleanBody.length > 110 ? `${cleanBody.slice(0, 107)}...` : cleanBody;
+
+            text += `${icon} **${num}. ${n.asunto}**\n${shortBody}\n\n`;
+
             if (!n.isRead) {
-                rows.push([
-                    {
-                        text: `Marcar leída: ${n.asunto.slice(0, 24)}`,
-                        callback_data: await callbacks.encode(
-                            { action: 'notif:read', data: { notificationId: n.id } },
-                            900,
-                        ),
-                    },
-                ]);
+                markButtons.push({
+                    text: `✓ Leída #${num}`,
+                    callback_data: await callbacks.encode(
+                        { action: 'notif:read', data: { notificationId: n.id } },
+                        900,
+                    ),
+                });
             }
         }
-        if (page.items.some((n) => !n.isRead)) {
+
+        for (let i = 0; i < markButtons.length; i += 3) {
+            rows.push(markButtons.slice(i, i + 3));
+        }
+
+        if (unreadCount > 0) {
             rows.push([
                 {
-                    text: 'Marcar todas como leídas',
+                    text: '✅ Marcar todas como leídas',
                     callback_data: await callbacks.encode({ action: 'notif:read_all', data: {} }, 900),
                 },
             ]);
@@ -1242,17 +1256,17 @@ export async function sendNotificationsView(
     }
 
     text +=
-        '\n**Preferencias Telegram:**\n' +
-        `• Avisos activos: **${prefs.telegram.enabled ? 'Sí' : 'No'}**\n` +
-        `• Mensajes de chat: **${prefs.telegram.chatMessages ? 'Sí' : 'No'}**`;
+        `⚙️ **Preferencias Telegram**\n` +
+        `• Avisos: **${prefs.telegram.enabled ? 'Activados' : 'Silenciados'}**\n` +
+        `• Mensajes de chat: **${prefs.telegram.chatMessages ? 'Activados' : 'Silenciados'}**`;
 
     rows.push([
         {
-            text: `Avisos: ${prefs.telegram.enabled ? 'Desactivar' : 'Activar'}`,
+            text: `🔔 Avisos: ${prefs.telegram.enabled ? 'Silenciar' : 'Activar'}`,
             callback_data: await callbacks.encode({ action: 'notif:toggle_enabled', data: {} }, 900),
         },
         {
-            text: `Chat: ${prefs.telegram.chatMessages ? 'Desactivar' : 'Activar'}`,
+            text: `💬 Chat: ${prefs.telegram.chatMessages ? 'Silenciar' : 'Activar'}`,
             callback_data: await callbacks.encode({ action: 'notif:toggle_chat', data: {} }, 900),
         },
     ]);

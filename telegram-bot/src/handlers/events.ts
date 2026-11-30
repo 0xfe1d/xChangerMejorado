@@ -23,13 +23,6 @@ const REVOCATION_REASONS: Record<ChannelSessionRevokedEvent['reason'], string> =
   MFA_RESET: 'Tu configuración MFA fue restablecida.',
 };
 
-const OFFER_STATUS_LABELS: Record<OfferStatusChangedEvent['to'], string> = {
-  OPEN: 'Abierta',
-  ACCEPTED: 'Aceptada',
-  CLOSED: 'Cerrada',
-  INACTIVE: 'Inactiva',
-};
-
 /**
  * Handlers de salida para eventos asíncronos recibidos desde Redis Streams (`xchanger:events`).
  * Todos los envíos pasan por `OutboundQueue` para respetar los límites de Telegram.
@@ -75,14 +68,10 @@ export function createEventHandlers(outbound: OutboundQueue): BotEventHandlers {
       );
     },
 
-    async onOfferStatusChanged(chatId: string, event: OfferStatusChangedEvent): Promise<void> {
-      const subject = `${escapeHtml(event.asignatura.codigo)} — ${escapeHtml(event.asignatura.nombre)}`;
-      const fromLabel = OFFER_STATUS_LABELS[event.from] ?? event.from;
-      const toLabel = OFFER_STATUS_LABELS[event.to] ?? event.to;
-      await sendHtml(
-        chatId,
-        `📢 <b>Cambio de estado en una oferta</b>\nAsignatura: ${subject}\nEstado: <b>${escapeHtml(fromLabel)}</b> → <b>${escapeHtml(toLabel)}</b>\n\nConsulta los detalles en /misofertas.`,
-      );
+    async onOfferStatusChanged(_chatId: string, _event: OfferStatusChangedEvent): Promise<void> {
+      // `notification.created` ya envía la notificación completa (con contraparte y detalles);
+      // evitar duplicar mensajes cuando el usuario crea, acepta o cierra una oferta.
+      return;
     },
 
     async onChannelSessionRevoked(chatId: string, event: ChannelSessionRevokedEvent): Promise<void> {
