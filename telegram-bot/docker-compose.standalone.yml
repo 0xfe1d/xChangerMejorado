@@ -1,0 +1,59 @@
+# Despliegue del bot como microservicio independiente que consume la API pública del Core
+# (https://xchanger-uc.xyz/api/v1). Trae su propio Redis y su propia bot-db; no necesita
+# acceso a la base de datos ni al Redis del Core.
+#
+#   cp .env.example .env   # rellenar TELEGRAM_BOT_TOKEN, SERVICE_CLIENT_SECRET, SERVICE_AUTH_URL, TOKEN_ENC_KEY
+#   docker compose -f docker-compose.standalone.yml up -d --build
+
+services:
+  telegram-bot:
+    build: .
+    container_name: xchanger_tg_standalone
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      USE_MOCK_CORE: "false"
+      CORE_API_URL: "${CORE_API_URL:-https://xchanger-uc.xyz/api/v1}"
+      CORE_EVENTS_MODE: polling
+      TELEGRAM_BOT_MODE: "${TELEGRAM_BOT_MODE:-polling}"
+      REDIS_URL: "redis://tg-redis:6379/0"
+      BOT_DATABASE_URL: "postgresql://xchanger_bot:${BOT_POSTGRES_PASSWORD:-xchanger_bot}@tg-db:5432/xchanger_bot?sslmode=disable"
+    ports:
+      - "${BOT_HTTP_PORT:-8080}:8080"
+    depends_on:
+      tg-redis:
+        condition: service_healthy
+      tg-db:
+        condition: service_healthy
+
+  tg-redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - tg_redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  tg-db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: xchanger_bot
+      POSTGRES_PASSWORD: "${BOT_POSTGRES_PASSWORD:-xchanger_bot}"
+      POSTGRES_DB: xchanger_bot
+    volumes:
+      - tg_db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U xchanger_bot -d xchanger_bot"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  tg_redis_data:
+  tg_db_data:
